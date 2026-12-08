@@ -14,6 +14,20 @@ This deployment keeps the complete Flask website as the single source for the UI
 
 Production PostgreSQL starts with a clean database and creates only the administrator account you configure. It does not seed the sample/demo accounts used by local SQLite development. Register other users through the website.
 
+## Configure password-reset email delivery
+
+The sign-in page includes a **Forgot password?** link. The app emails a six-digit verification code, expires it after 10 minutes, limits code attempts, and allows a password change only after the code is validated. Email delivery requires an SMTP account; the feature will not send email until these environment variables are configured in **Render → your web service → Environment**:
+
+- `SMTP_HOST`: your email provider SMTP host (for Gmail, `smtp.gmail.com`).
+- `SMTP_PORT`: `587` for STARTTLS (or `465` for SSL).
+- `SMTP_USERNAME`: the SMTP login/account email.
+- `SMTP_PASSWORD`: the SMTP password or provider-issued app password. For Gmail, use a Google App Password, not your normal account password.
+- `SMTP_FROM_EMAIL`: the sender address (usually the same as `SMTP_USERNAME`).
+- `SMTP_USE_TLS`: `1` when using port `587`.
+- `SMTP_USE_SSL`: `0` when using port `587`; set to `1` when using port `465`.
+
+Keep SMTP credentials private and enter them only in Render's environment settings, never in source code or GitHub. After saving the variables, redeploy/restart the Render service. Test using an account email that you can access, and check the spam folder if the message does not appear.
+
 ## Deploy the Netlify proxy
 
 1. Confirm the Render backend is live first.

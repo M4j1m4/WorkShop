@@ -1,4 +1,5 @@
-import os, sqlite3, uuid
+import os, sqlite3, uuid, secrets, hashlib, hmac, smtplib
+from email.message import EmailMessage
 from urllib.parse import urlparse
 
 DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
@@ -9,7 +10,7 @@ if USE_POSTGRES:
     DB_INTEGRITY_ERROR = psycopg.IntegrityError
 else:
     DB_INTEGRITY_ERROR = sqlite3.IntegrityError
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 from flask import Flask, g, request, redirect, url_for, session, flash, render_template_string, abort, send_from_directory
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -69,7 +70,8 @@ def init_db():
     CREATE TABLE IF NOT EXISTS forum_replies(id INTEGER PRIMARY KEY, question_id INTEGER NOT NULL REFERENCES forum_questions(id) ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, body TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS career_resources(id INTEGER PRIMARY KEY, title TEXT NOT NULL, category TEXT NOT NULL, summary TEXT NOT NULL, body TEXT NOT NULL, sort_order INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS licensing_guidelines(id INTEGER PRIMARY KEY, title TEXT NOT NULL, authority TEXT NOT NULL, summary TEXT NOT NULL, details TEXT NOT NULL, source_url TEXT DEFAULT '', sort_order INTEGER DEFAULT 0);
-    CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, body TEXT NOT NULL, created_at TEXT NOT NULL, read_at TEXT DEFAULT NULL);'''
+    CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, body TEXT NOT NULL, created_at TEXT NOT NULL, read_at TEXT DEFAULT NULL);
+    CREATE TABLE IF NOT EXISTS password_reset_codes(email TEXT PRIMARY KEY, code_hash TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);'''
     if USE_POSTGRES: schema_sql = schema_sql.replace('INTEGER PRIMARY KEY', 'SERIAL PRIMARY KEY')
     c.executescript(schema_sql)
     # Backward-compatible migration for existing local SQLite databases.
@@ -186,8 +188,95 @@ def login():
         if u and check_password_hash(u['password_hash'],request.form.get('password','')):
             session.clear();session['uid']=u['id'];return redirect(request.args.get('next') or '/')
         flash('Email or password is incorrect.','error')
-    body='''<div class="auth"><section class="authart"><div class="eyebrow">THE AVIATION PROFESSIONAL NETWORK</div><h1>Welcome<br>aboard.</h1><p>Your next connection could change your flight path.</p><div style="font-size:90px;color:#7be0e8;margin-top:45px">✈</div></section><section class="card authform"><h2>Sign in</h2><p class="muted">Continue to your aviation community.</p><form class="form" method="post"><label>Email<input type="email" name="email" required></label><label>Password<input type="password" name="password" required></label><button class="btn">Sign in ↗</button></form><p class="muted">New here? <a href="/register">Create an account</a></p></section></div>'''
+    body='''<div class="auth"><section class="authart"><div class="eyebrow">THE AVIATION PROFESSIONAL NETWORK</div><h1>Welcome<br>aboard.</h1><p>Your next connection could change your flight path.</p><div style="font-size:90px;color:#7be0e8;margin-top:45px">✈</div></section><section class="card authform"><h2>Sign in</h2><p class="muted">Continue to your aviation community.</p><form class="form" method="post"><label>Email<input type="email" name="email" required></label><label>Password<input type="password" name="password" required></label><button class="btn">Sign in ↗</button></form><p class="muted"><a href="/forgot-password">Forgot password?</a></p><p class="muted">New here? <a href="/register">Create an account</a></p></section></div>'''
     return page(body,'Sign in — Work Shop')
+
+
+def send_password_reset_email(recipient, code):
+    host=os.environ.get('SMTP_HOST','').strip()
+    username=os.environ.get('SMTP_USERNAME','').strip()
+    password=os.environ.get('SMTP_PASSWORD','')
+    sender=os.environ.get('SMTP_FROM_EMAIL',username).strip()
+    if not host or not sender:
+        raise RuntimeError('SMTP_HOST and SMTP_FROM_EMAIL (or SMTP_USERNAME) must be configured.')
+    msg=EmailMessage()
+    msg['Subject']='Your Work Shop password reset code'
+    msg['From']=sender
+    msg['To']=recipient
+    msg.set_content(f'''Hello,\n\nWe received a request to reset your Work Shop password.\n\nYour verification code is: {code}\n\nThis code expires in 10 minutes and can only be used once. If you did not request this, you can ignore this email.\n\nWork Shop AMT''')
+    port=int(os.environ.get('SMTP_PORT','587'))
+    if os.environ.get('SMTP_USE_SSL','0')=='1' or port==465:
+        with smtplib.SMTP_SSL(host,port,timeout=20) as server:
+            if username: server.login(username,password)
+            server.send_message(msg)
+    else:
+        with smtplib.SMTP(host,port,timeout=20) as server:
+            server.ehlo()
+            if os.environ.get('SMTP_USE_TLS','1')=='1': server.starttls(); server.ehlo()
+            if username: server.login(username,password)
+            server.send_message(msg)
+
+@app.route('/forgot-password',methods=['GET','POST'])
+def forgot_password():
+    if request.method=='POST':
+        email=request.form.get('email','').strip().lower()
+        now=datetime.now(timezone.utc)
+        user=getdb().execute('SELECT id FROM users WHERE email=?',(email,)).fetchone() if email else None
+        # Keep responses identical for known and unknown addresses.
+        if user:
+            recent=getdb().execute('SELECT created_at FROM password_reset_codes WHERE email=?',(email,)).fetchone()
+            if recent:
+                try: last=datetime.fromisoformat(recent['created_at'])
+                except (TypeError,ValueError): last=now-timedelta(minutes=2)
+                if (now-last).total_seconds()<60:
+                    flash('If an account exists for that email, a verification code will be sent. Please wait before requesting another code.')
+                    return redirect(url_for('reset_password',email=email))
+            code=f'{secrets.randbelow(1000000):06d}'
+            expires=(now+timedelta(minutes=10)).isoformat()
+            created=now.isoformat()
+            getdb().execute('DELETE FROM password_reset_codes WHERE email=?',(email,))
+            getdb().execute('INSERT INTO password_reset_codes(email,code_hash,expires_at,created_at,attempts) VALUES(?,?,?,?,0)',(email,hashlib.sha256(code.encode()).hexdigest(),expires,created))
+            getdb().commit()
+            try:
+                send_password_reset_email(email,code)
+            except Exception:
+                app.logger.exception('Unable to send password reset email')
+                getdb().execute('DELETE FROM password_reset_codes WHERE email=?',(email,));getdb().commit()
+        flash('If an account exists for that email, a verification code will be sent. Check your inbox and spam folder.')
+        return redirect(url_for('reset_password',email=email))
+    body='''<div class="auth"><section class="authart"><div class="eyebrow">ACCOUNT RECOVERY</div><h1>Back on<br>course.</h1><p>We'll email you a one-time verification code to securely reset your password.</p><div style="font-size:90px;color:#7be0e8;margin-top:45px">✉</div></section><section class="card authform"><h2>Forgot password?</h2><p class="muted">Enter the email address associated with your Work Shop account.</p><form class="form" method="post"><label>Email address<input type="email" name="email" required autocomplete="email"></label><button class="btn">Send verification code ↗</button></form><p class="muted"><a href="/login">← Back to sign in</a></p></section></div>'''
+    return page(body,'Forgot password — Work Shop')
+
+@app.route('/reset-password',methods=['GET','POST'])
+def reset_password():
+    email=request.values.get('email','').strip().lower()
+    if request.method=='POST':
+        code=request.form.get('code','').strip()
+        password=request.form.get('password','')
+        confirm=request.form.get('confirm_password','')
+        row=getdb().execute('SELECT * FROM password_reset_codes WHERE email=?',(email,)).fetchone() if email else None
+        now=datetime.now(timezone.utc)
+        valid=False
+        if row:
+            try: expires=datetime.fromisoformat(row['expires_at'])
+            except (TypeError,ValueError): expires=now-timedelta(seconds=1)
+            valid=expires>now and int(row['attempts'])<5 and hmac.compare_digest(row['code_hash'],hashlib.sha256(code.encode()).hexdigest())
+        if not valid:
+            if row:
+                getdb().execute('UPDATE password_reset_codes SET attempts=attempts+1 WHERE email=?',(email,));getdb().commit()
+            flash('The verification code is invalid or expired. Request a new code and try again.','error')
+        elif len(password)<8:
+            flash('Your new password must be at least 8 characters.','error')
+        elif password!=confirm:
+            flash('The password confirmation does not match.','error')
+        else:
+            getdb().execute('UPDATE users SET password_hash=? WHERE email=?',(generate_password_hash(password),email))
+            getdb().execute('DELETE FROM password_reset_codes WHERE email=?',(email,))
+            getdb().commit()
+            flash('Your password has been changed. You can now sign in.')
+            return redirect('/login')
+    body='''<div class="auth"><section class="authart"><div class="eyebrow">SECURE PASSWORD RESET</div><h1>Verify it's<br>you.</h1><p>Enter the six-digit code sent to your email, then choose a new password.</p><div style="font-size:90px;color:#7be0e8;margin-top:45px">✓</div></section><section class="card authform"><h2>Reset password</h2><p class="muted">The verification code expires after 10 minutes.</p><form class="form" method="post"><input type="hidden" name="email" value="{{ email }}"><label>Six-digit verification code<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code"></label><label>New password<input type="password" name="password" minlength="8" required autocomplete="new-password"></label><label>Confirm new password<input type="password" name="confirm_password" minlength="8" required autocomplete="new-password"></label><button class="btn">Change password ↗</button></form><p class="muted"><a href="/forgot-password">Request another code</a> · <a href="/login">Sign in</a></p></section></div>'''
+    return page(render_template_string(body,email=email),'Reset password — Work Shop')
 @app.route('/logout')
 def logout():session.clear();return redirect('/')
 @app.route('/post',methods=['POST'])
