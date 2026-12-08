@@ -69,3 +69,12 @@ The application also includes:
 - **Share to profile** records a post on the sharer's profile. Shared posts appear on both the public profile (`/people/<user-id>`) and the signed-in user's **My profile** page. A user can share a given post once.
 
 The new `post_likes`, `post_shares`, and `notifications` tables are created automatically at startup for both SQLite and PostgreSQL deployments. Existing users and application records are retained; no database reset is needed.
+
+
+## Navigation badges and connection management
+
+- The Feed, People, Jobs, Forum, and Messages tabs display numeric counts for new items or unread messages. Feed, People, Jobs, and Forum counts are based on the last time the signed-in user opened that section; opening the section marks its current items as seen. Messages counts unread incoming messages and clears as the user opens the relevant conversation.
+- The Notifications tab shows the number of pending connection requests. Its page lists requests with **Accept** and **Decline** actions. Accepting a request creates an accepted connection and notifies the requester.
+- Public profiles display the member's accepted connection count and, when viewed by another signed-in member, mutual connection names and count. The signed-in profile settings page also displays the member's connection count.
+- Counts refresh when a page is loaded or navigated to; these are in-app badges, not live push notifications.
+- The `user_section_reads` table is created automatically at startup. Existing PostgreSQL and SQLite data are retained; no database reset is needed.
