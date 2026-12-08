@@ -1,0 +1,46 @@
+# Work Shop AMT — Full-stack deployment
+
+This deployment keeps the complete Flask website as the single source for the UI and application logic. Render runs Flask + Gunicorn and PostgreSQL stores shared users, posts, comments, jobs, applications, forum questions/replies, and messages. Netlify acts as a reverse proxy to the Render service, so it does not substitute a separate static/mobile interface.
+
+## Deploy backend and database to Render
+
+1. Push this project folder to a GitHub repository.
+2. In Render, choose **New → Blueprint** and connect the repository containing `render.yaml`.
+3. Review the blueprint. It creates a PostgreSQL database and the `work-shop-amt-backend` web service. The web service has a persistent disk for private license-image uploads.
+4. When Render asks for unsupplied environment values, set:
+   - `BOOTSTRAP_ADMIN_EMAIL`: the email you want to use for the first administrator account.
+   - `BOOTSTRAP_ADMIN_PASSWORD`: a unique password of at least 12 characters.
+5. Deploy. Wait for the service to become live at `https://work-shop-amt-backend.onrender.com` (or use the hostname Render actually assigns).
+
+Production PostgreSQL starts with a clean database and creates only the administrator account you configure. It does not seed the sample/demo accounts used by local SQLite development. Register other users through the website.
+
+## Deploy the Netlify proxy
+
+1. Confirm the Render backend is live first.
+2. Open `netlify_site/_redirects`. It currently points to `https://work-shop-amt-backend.onrender.com`.
+3. If Render assigned a different hostname, replace that hostname in `_redirects` and save.
+4. Open Netlify Drop and drag the **netlify_site** folder into the upload area.
+5. Open the Netlify URL. Requests are proxied to Render, and Flask serves the complete desktop website and all application routes.
+
+No CORS configuration is required because the browser accesses the app through the Netlify URL and Netlify proxies requests server-side.
+
+## Local development
+
+From `backend/work_shop` in PowerShell:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python app.py
+```
+
+Without `DATABASE_URL`, local development continues to use SQLite (`workshop.db`) and its existing sample data.
+
+## Important deployment notes
+
+- The Render service and PostgreSQL database are separate from the local `workshop.db`. Existing local SQLite users/posts/messages are not automatically copied into PostgreSQL. The production database starts clean with the bootstrap administrator; use a planned data migration if you need to retain local records.
+- Keep `SECRET_KEY`, administrator credentials, and `DATABASE_URL` private. Do not commit secrets to GitHub.
+- License images are stored on the Render persistent disk at `/var/data/licenses`; they are not exposed as public static files.
+- The CAAP reviewer PDF is served from the Flask app's `static` folder.
+- This package includes deployment configuration, but it has not been deployed to Render or Netlify from this environment. Verify the live site, registration, login, posts, forum replies, applications, messaging, and admin workflows after deployment.
