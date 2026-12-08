@@ -58,3 +58,14 @@ Without `DATABASE_URL`, local development continues to use SQLite (`workshop.db`
 - License images are stored on the Render persistent disk at `/var/data/licenses`; they are not exposed as public static files.
 - The CAAP reviewer PDF is served from the Flask app's `static` folder.
 - This package includes deployment configuration, but it has not been deployed to Render or Netlify from this environment. Verify the live site, registration, login, posts, forum replies, applications, messaging, and admin workflows after deployment.
+
+## Community interaction features
+
+The application also includes:
+
+- Admin account deletion from **CMS → Member directory**. The current admin cannot delete their own account, and the only remaining administrator cannot be deleted. Deleting a user removes their dependent community content and messages; jobs created by that user remain, with the creator reference cleared.
+- In-app notifications for new direct messages and post likes. The Notifications link in the header displays the unread count. Notifications appear when the recipient next loads or refreshes the app; this is not browser push notification delivery.
+- Functional post likes with like counts and toggle behavior.
+- **Share to profile** records a post on the sharer's profile. Shared posts appear on both the public profile (`/people/<user-id>`) and the signed-in user's **My profile** page. A user can share a given post once.
+
+The new `post_likes`, `post_shares`, and `notifications` tables are created automatically at startup for both SQLite and PostgreSQL deployments. Existing users and application records are retained; no database reset is needed.
