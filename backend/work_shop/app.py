@@ -147,7 +147,7 @@ def globals_for_templates():
         counts['notifications']=getdb().execute("SELECT COUNT(*) AS total FROM notifications WHERE recipient_id=? AND read_at IS NULL",(u['id'],)).fetchone()['total']
     def connection_state(a,b):
         if not a or a==b: return 'self'
-        r=getdb().execute("SELECT status,requester_id,addressee_id FROM connections WHERE (requester_id=? AND addressee_id=?) OR (requester_id=? AND addressee_id=?) ORDER BY id DESC LIMIT 1",(a,b,b,a)).fetchone()
+        r=getdb().execute("SELECT status,requester_id,addressee_id FROM connections WHERE (requester_id=? AND addressee_id=?) OR (requester_id=? AND addressee_id=?) ORDER BY CASE WHEN status='accepted' THEN 0 WHEN status='pending' THEN 1 ELSE 2 END, id DESC LIMIT 1",(a,b,b,a)).fetchone()
         if not r: return 'none'
         if r['status']=='accepted': return 'connected'
         if r['status']=='pending': return 'pending_out' if r['requester_id']==a else 'pending_in'
@@ -487,6 +487,12 @@ def forum_reply(qid):
 def messages():
     mark_section_seen('messages')
     uid=session['uid']; c=getdb()
+    # The inbox previews the latest message in each conversation, so opening it
+    # counts as viewing incoming messages and clears their unread indicators.
+    read_time=datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    c.execute('UPDATE messages SET read_at=? WHERE recipient_id=? AND read_at IS NULL',(read_time,uid))
+    c.execute("UPDATE notifications SET read_at=? WHERE recipient_id=? AND kind='message' AND read_at IS NULL",(read_time,uid))
+    c.commit()
     conversations=c.execute('''SELECT u.id,u.name,u.title,u.account_type,u.license_status,
         (SELECT body FROM messages m WHERE (m.sender_id=? AND m.recipient_id=u.id) OR (m.sender_id=u.id AND m.recipient_id=?) ORDER BY m.id DESC LIMIT 1) AS last_body,
         (SELECT created_at FROM messages m WHERE (m.sender_id=? AND m.recipient_id=u.id) OR (m.sender_id=u.id AND m.recipient_id=?) ORDER BY m.id DESC LIMIT 1) AS last_time,
